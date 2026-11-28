@@ -90,7 +90,7 @@ const USAGE_BUCKET_SQL: Record<TrendScale, string> = {
 // WAL + busy_timeout give us cross-process safety without any file locking of
 // our own: each insert is an atomic autocommit transaction.
 
-export class SqlJsStatsStore implements StatsStore {
+export class SQLiteStatsStore implements StatsStore {
 	private db: Database.Database;
 	private dbPath: string;
 	private closed = false;
@@ -102,7 +102,7 @@ export class SqlJsStatsStore implements StatsStore {
 	}
 
 	/** Opens the unified on-disk database in place (better-sqlite3 native addon). */
-	static create(dataDir?: string): SqlJsStatsStore {
+	static create(dataDir?: string): SQLiteStatsStore {
 		const dir = dataDir ?? DEFAULT_DATA_DIR;
 		mkdirSync(dir, { recursive: true });
 		const dbPath = join(dir, DB_FILENAME);
@@ -112,7 +112,7 @@ export class SqlJsStatsStore implements StatsStore {
 			db = new Database(dbPath);
 			configureDb(db);
 			initializeSchema(db);
-			const store = new SqlJsStatsStore(db, dbPath);
+			const store = new SQLiteStatsStore(db, dbPath);
 			db = undefined;
 			return store;
 		} catch (error) {
@@ -128,7 +128,7 @@ export class SqlJsStatsStore implements StatsStore {
 		db = new Database(dbPath);
 		configureDb(db);
 		initializeSchema(db);
-		return new SqlJsStatsStore(db, dbPath);
+		return new SQLiteStatsStore(db, dbPath);
 	}
 
 	private ensureUsable(): void {
@@ -584,6 +584,3 @@ function initializeSchema(db: Database.Database): void {
 	db.exec("create index if not exists idx_tps_created_at on tps_samples(created_at)");
 	db.exec("create unique index if not exists idx_tps_origin_key on tps_samples(origin_key) where origin_key is not null");
 }
-
-	// Re-export under the canonical name
-	export { SqlJsStatsStore as SQLiteStatsStore };
