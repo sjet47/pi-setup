@@ -3,26 +3,26 @@
 输入框上边框的**唯一 owner**：session name 与实时 TPS 统计行都画在这一行上，与 pi 原生的 working / compaction / retry / branchSummary spinner 共用同一行。
 
 ```
-工作中  ── ⠼ 输出中 ⚡42t/s 🔧3 ⏱1.2s 🧠12 ⏳2.1s──────── feat/auth ─
-等模型  ── ⠼ 等模型 1.2s ⚡… ───────────────────────────── feat/auth ─
-等工具  ── ⠼ 等工具 bash 3.0s ⚡42t/s 🔧3 ⏱1.2s 🧠12 ⏳1.8s─ feat/auth ─
+输出中  ── ⠼ ✍ ⚡42t/s 🔧3 ⏱1.2s 🧠12 ⏳2.1s──────── feat/auth ─
+等模型  ── ⠼ 🌐 1.2s ⚡… ───────────────────────────── feat/auth ─
+等工具  ── ⠼ 🛠 bash 3.0s ⚡42t/s 🔧3 ⏱1.2s 🧠12 ⏳1.8s─ feat/auth ─
 输入框  │ 在这里打字…                                                     │
         ──────────────────────────────────────────────────────────────────
 空闲    ──⚡42t/s 🔧3 ⏱1.2s 🧠12 ⏳2.1s─────────────────────────── feat/auth ─
 无内容  ──────────────────────────────────────────────────────────────────
 ```
 
-- 左边是 pi 的内联 status（`── ⠼ <阶段文案> `）+ **stats 行**（从 [pi-tps](https://github.com/summertime-wu/pi-tps) 收编）；右边是 session name（`/name` 设置的，Claude Code 风格），中间全是 dash 补白，整条上边框是一条连续的线。
-- **阶段文案替换 pi 原生 `Working`**（保留同一套 spinner，retry / compaction / branchSummary 的文案不动），一眼区分卡在谁身上：
+- 左边是 pi 的内联 status（`── ⠼ <阶段 icon> `）+ **stats 行**（从 [pi-tps](https://github.com/summertime-wu/pi-tps) 收编）；右边是 session name（`/name` 设置的，Claude Code 风格），中间全是 dash 补白，整条上边框是一条连续的线。
+- **阶段 icon 替换 pi 原生 `Working`**（保留同一套 spinner，retry / compaction / branchSummary 的文案不动），一眼区分卡在谁身上；**spinner 和 icon 文案同色**（都不再跟 thinking 边框色）：
 
-| 阶段 | 文案 | 颜色 | 含义 |
+| 阶段 | 文案 | 颜色（spinner + 文案） | 含义 |
 |------|------|------|------|
-| 等模型 | `等模型 1.2s` | muted（超过 10s 转 warning） | 请求已发出、尚无首个内容（网络 / prefill） |
-| 模型输出中 | `输出中` | success | 正在流式收到正文 / thinking / tool-call 参数 |
-| 输出停顿 | `模型停顿 3.2s` | warning | 已经开始输出但连续 3s 没有新内容，模型可能卡住或流中断 |
-| 等工具 | `等工具 bash 3.0s` | accent | tool call 正在执行；并行多个显示 `bash+1`，长工具名截到 11 字符 |
+| 等模型 | `🌐 1.2s` | muted（超过 10s 转 warning） | 请求已发出、尚无首个内容（网络 / prefill） |
+| 模型输出中 | `✍` | success | 正在流式收到正文 / thinking / tool-call 参数 |
+| 输出停顿 | `⚠ 3.2s` | warning | 已经开始输出但连续 3s 没有新内容，模型可能卡住或流中断 |
+| 等工具 | `🛠 bash 3.0s` | accent | tool call 正在执行；并行多个显示 `bash+1`，长工具名截到 11 字符 |
 
-  计时全部来自 `Date.now()`，工作期间 spinner 每 80ms 触发重绘，数值会自动走动（不需要额外定时器）。空闲时阶段文案消失。
+  计时全部来自 `Date.now()`，工作期间 spinner 每 80ms 触发重绘，数值会自动走动（不需要额外定时器）。空闲时阶段 icon 消失。
 - 没有 status 时（空闲/等待），stats 前面自己带 `──` 两列前导 dash，这样空闲态和工作中左端起点一致，stats 也不会贴到边框端点。没有 stats 时（run 还没产出数据）则整行是原生 dash。
 - name 自身两侧各留一个空格做呼吸，外侧再接收尾的一列 `─`。
 - **多行瀑布时间轴已移除** —— 单行边框放不下。

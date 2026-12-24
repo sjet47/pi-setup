@@ -615,21 +615,44 @@ function shortToolName(name: string): string {
 	return name.length > 12 ? `${name.slice(0, 11)}…` : name;
 }
 
-/** Border status text for the current agent phase (e.g. `等模型 1.2s`, `等工具 bash 3.0s`). */
+/** Border status text for the current agent phase (e.g. `🌐 1.2s`, `🛠 bash 3.0s`). */
 export function formatPhaseLabel(p: PhaseSnapshot): string {
 	switch (p.phase) {
 		case "waiting-model":
-			return `等模型 ${formatDuration(p.elapsedMs)}`;
+			return `🌐 ${formatDuration(p.elapsedMs)}`;
 		case "streaming":
-			return "输出中";
+			return "✍";
 		case "stalled":
-			return `模型停顿 ${formatDuration(p.elapsedMs)}`;
+			return `⚠ ${formatDuration(p.elapsedMs)}`;
 		case "waiting-tool": {
 			const name = p.toolName ? ` ${shortToolName(p.toolName)}` : "";
 			const more = p.toolCount !== undefined && p.toolCount > 1 ? `+${p.toolCount - 1}` : "";
-			return `等工具${name}${more} ${formatDuration(p.elapsedMs)}`;
+			return `🛠${name}${more} ${formatDuration(p.elapsedMs)}`;
 		}
 	}
+}
+
+/**
+ * Compose the border status for a phase: spinner frame + icon label, painted as
+ * one block in the phase color. When `allowance` cannot fit the label, it
+ * degrades to the bare spinner (like pi's native indicator) rather than dropping
+ * the block. `paint` receives the phase and the text to color; it must not
+ * change the text width.
+ */
+export function composePhaseStatus(
+	phase: PhaseSnapshot,
+	frame: string,
+	allowance: number,
+	paint: (phase: PhaseSnapshot, text: string) => string,
+): string | undefined {
+	if (allowance <= 0) return undefined;
+	const label = formatPhaseLabel(phase);
+	const frameWidth = visibleWidth(frame);
+	const gap = frameWidth > 0 ? 1 : 0;
+	if (frameWidth + gap + visibleWidth(label) <= allowance) {
+		return `${frameWidth > 0 ? paint(phase, frame) : ""}${gap ? " " : ""}${paint(phase, label)}`;
+	}
+	return frameWidth > 0 && frameWidth <= allowance ? paint(phase, frame) : undefined;
 }
 
 // ── stats line ───────────────────────────────────────────────────────────

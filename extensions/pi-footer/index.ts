@@ -5,7 +5,7 @@ import {
 	type ExtensionContext,
 	type KeybindingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { visibleWidth, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, visibleWidth, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
 
 import {
 	describeSaveOutcome,
@@ -16,8 +16,8 @@ import {
 } from "./config.ts";
 import {
 	buildStatsLine,
+	composePhaseStatus,
 	composeTopBorder,
-	formatPhaseLabel,
 	PRESET_NAMES,
 	presetColor,
 	presetIdleColor,
@@ -144,22 +144,19 @@ class StatsEditor extends CustomEditor {
 		if (!this.embedWorkingStatus || !indicator || allowance <= 0) return undefined;
 
 		// The native working spinner says "Working" for both a slow model and a
-		// running tool. Replace its label with the current phase so the stall is
-		// distinguishable at a glance; retry/compaction keep their own text.
+		// running tool. Replace its label with the current phase and color both the
+		// spinner and the label by phase, so a stall reads differently from healthy
+		// output at a glance; retry/compaction keep their own text and colors.
 		if (indicator.kind === "working") {
 			const phase = this.deps.tracker.phase(Date.now());
 			if (phase) {
-				const label = formatPhaseLabel(phase);
-				const spinner = indicator.renderSpinnerInBorder(allowance);
-				const spinnerWidth = visibleWidth(spinner);
-				const gap = spinnerWidth > 0 ? 1 : 0;
-				if (spinnerWidth + gap + visibleWidth(label) <= allowance) {
-					const color = this.deps.getTheme();
-					return `${spinner}${gap ? " " : ""}${color.fg(phaseRole(phase), label)}`;
-				}
-				// Too narrow for the phase text: degrade to the bare spinner, like pi's
-				// own working indicator does.
-				return spinnerWidth > 0 ? spinner : undefined;
+				const theme = this.deps.getTheme();
+				// The native spinner comes pre-colored with pi's own colorizer; strip
+				// that so the phase color owns the whole block.
+				const frame = stripTerminalSequences(indicator.renderSpinnerInBorder(allowance)).trimEnd();
+				return composePhaseStatus(phase, frame, allowance, (snapshot, text) =>
+					theme.fg(phaseRole(snapshot), text),
+				);
 			}
 		}
 
