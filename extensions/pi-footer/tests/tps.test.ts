@@ -8,6 +8,8 @@ import {
 	composeTopBorder,
 	formatDuration,
 	formatNum,
+	formatPhaseLabel,
+	STREAM_STALL_MS,
 	TpsTracker,
 	type StatsColor,
 	type TpsSnapshot,
@@ -340,8 +342,10 @@ test("tracker counts tools and keeps the numbers after the run ends", () => {
 	tracker.messageStart(T0);
 	tracker.messageDelta(T0 + 50, { text: 350 });
 	tracker.messageEnd(T0 + 500, { input: 900, output: 100 });
-	tracker.toolStart();
-	tracker.toolStart();
+	tracker.toolStart("t1", "bash", T0 + 500);
+	tracker.toolStart("t2", "read", T0 + 600);
+	tracker.toolEnd("t1", T0 + 700);
+	tracker.toolEnd("t2", T0 + 800);
 	tracker.agentEnd();
 
 	assert.equal(tracker.isWorking, false);
@@ -376,7 +380,8 @@ test("tracker keeps the previous message's numbers until the next one has its ow
 	tracker.messageDelta(T0 + 200, { thinking: 80 });
 	tracker.messageDelta(T0 + 1_000, { text: 350 });
 	tracker.messageEnd(T0 + 1_000, { input: 10, output: 120 });
-	tracker.toolStart();
+	tracker.toolStart("t1", "bash", T0 + 1_000);
+	tracker.toolEnd("t1", T0 + 2_000);
 	const first = tracker.snapshot(T0 + 1_000);
 	assert.equal(first?.tps, 150); // 120 tokens over the 0.8s since the first delta
 	assert.equal(first?.ttftMs, 200);
@@ -529,6 +534,87 @@ test("stats line never degrades down to a lone placeholder", () => {
 	assert.equal(buildStatsLine(toolOnly, { showTtft: true, maxWidth: 20, color: plain }), "⚡… 🔧2");
 	// …and narrow enough to force dropping it: give the slot back, don't show "⚡…".
 	assert.equal(buildStatsLine(toolOnly, { showTtft: true, maxWidth: 3, color: plain }), "");
+});
+
+// ── phase label ──────────────────────────────────────────────────────────
+
+test("tracker reports waiting for the model between request and first content", () => {
+	const tracker = new TpsTracker();
+	tracker.agentStart(T0);
+	tracker.turnStart();
+	tracker.beforeProviderRequest(T0 + 100);
+	tracker.messageStart(T0 + 150);
+
+	assert.deepEqual(tracker.phase(T0 + 1_250), { phase: "waiting-model", elapsedMs: 1_150 });
+	assert.equal(formatPhaseLabel(tracker.phase(T0 + 1_250)!), "等模型 1.1s");
+
+	// First content switches to streaming; a later delta refreshes the stall clock.
+	tracker.messageDelta(T0 + 1_300, { text: 35 });
+	assert.deepEqual(tracker.phase(T0 + 1_300), { phase: "streaming", elapsedMs: 0 });
+	assert.equal(formatPhaseLabel(tracker.phase(T0 + 1_300)!), "输出中");
+	tracker.messageDelta(T0 + STREAM_STALL_MS + 2_500, { text: 35 });
+	assert.equal(tracker.phase(T0 + STREAM_STALL_MS + 2_500)?.phase, "streaming");
+	// A usage-only / snapshot update with no new characters must not refresh the
+	// stall clock (index.ts forwards calls that carry only hasThinkingContent).
+	tracker.messageDelta(T0 + STREAM_STALL_MS + 2_600, { hasThinkingContent: true });
+
+	// A silent mid-stream gap is reported as stalled rather than healthy output.
+	const stalledAt = T0 + STREAM_STALL_MS + 2_500 + STREAM_STALL_MS;
+	assert.deepEqual(tracker.phase(stalledAt), { phase: "stalled", elapsedMs: STREAM_STALL_MS });
+	assert.equal(formatPhaseLabel(tracker.phase(stalledAt)!), "模型停顿 3.0s");
+});
+
+test("tracker reports waiting for tool results, including parallel calls", () => {
+	const tracker = new TpsTracker();
+	tracker.agentStart(T0);
+	tracker.turnStart();
+	tracker.beforeProviderRequest(T0 + 100);
+	tracker.messageStart(T0 + 150);
+	tracker.messageDelta(T0 + 200, { toolCall: 35 });
+	tracker.messageEnd(T0 + 300, { input: 10, output: 10 });
+
+	tracker.toolStart("t1", "bash", T0 + 400);
+	assert.deepEqual(tracker.phase(T0 + 1_900), {
+		phase: "waiting-tool",
+		elapsedMs: 1_500,
+		toolName: "bash",
+		toolCount: 1,
+	});
+	assert.equal(formatPhaseLabel(tracker.phase(T0 + 1_900)!), "等工具 bash 1.5s");
+
+	tracker.toolStart("t2", "read", T0 + 500);
+	assert.equal(formatPhaseLabel(tracker.phase(T0 + 1_900)!), "等工具 bash+1 1.5s");
+	tracker.toolEnd("t1", T0 + 2_000);
+	assert.deepEqual(tracker.phase(T0 + 2_000), {
+		phase: "waiting-tool",
+		elapsedMs: 1_500,
+		toolName: "read",
+		toolCount: 1,
+	});
+	tracker.toolEnd("t2", T0 + 2_100);
+	assert.deepEqual(tracker.phase(T0 + 2_600), { phase: "waiting-model", elapsedMs: 500 });
+});
+
+test("phase is null while idle and resets on a new run", () => {
+	const tracker = new TpsTracker();
+	assert.equal(tracker.phase(T0), null);
+	tracker.agentStart(T0);
+	tracker.turnStart();
+	tracker.beforeProviderRequest(T0 + 100);
+	tracker.messageStart(T0 + 150);
+	tracker.messageDelta(T0 + 200, { text: 35 });
+	tracker.agentEnd();
+	assert.equal(tracker.phase(T0 + 999), null);
+
+	tracker.agentStart(T0 + 1_000);
+	assert.deepEqual(tracker.phase(T0 + 1_200), { phase: "waiting-model", elapsedMs: 200 });
+});
+
+test("phase label shortens long tool names", () => {
+	assert.equal(
+		formatPhaseLabel({ phase: "waiting-tool", elapsedMs: 1_200, toolName: "very_long_tool_name", toolCount: 1 }),
+		"等工具 very_long_t… 1.2s",
+	);
 });
 
 // ── top border ───────────────────────────────────────────────────────────

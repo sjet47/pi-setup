@@ -29,6 +29,19 @@ export function formatDuration(ms: number): string {
 
 // ── snapshot ─────────────────────────────────────────────────────────────
 
+/** What the agent is currently waiting on, for the border status label. */
+export type AgentPhase = "waiting-model" | "streaming" | "stalled" | "waiting-tool";
+
+/** Current phase plus how long it has lasted; frozen at read time. */
+export interface PhaseSnapshot {
+	phase: AgentPhase;
+	elapsedMs: number;
+	/** Name of the first active tool (waiting-tool only). */
+	toolName?: string;
+	/** Number of active tool calls, including parallel and nested ones. */
+	toolCount?: number;
+}
+
 /** Everything the stats line needs, frozen at read time. */
 export interface TpsSnapshot {
 	/** Smoothed tokens/s, rounded; null until one output token is known. */
@@ -87,6 +100,10 @@ const MIN_ELAPSED_S = 0.1;
 const RATE_WINDOW_MS = 1_000;
 /** Fallback warm-up for a message with no previous rate to fill the window with. */
 const WARMUP_MS = 500;
+/** No content delta for this long mid-stream counts as a stalled model output. */
+export const STREAM_STALL_MS = 3_000;
+/** Waiting this long for the first model token turns the status into a warning. */
+export const WAIT_WARN_MS = 10_000;
 /** How much of the previous message's generation supplies its rate. */
 const TAIL_MS = 1_000;
 const THINK_CHARS_PER_TOKEN = 4;
@@ -155,9 +172,19 @@ export class TpsTracker {
 	private toolCount = 0;
 	private hasRun = false;
 
+	// ── phase tracking ──
+	/** When the current wait for a model response began (request sent / tool ended). */
+	private waitStartedAt = 0;
+	/** Timestamp of the last content delta in the live message. */
+	private lastContentAt = 0;
+	private activeTools = new Map<string, { name: string; startedAt: number }>();
+
 	/** Start of an agent run: drop everything, including the frozen last-turn numbers. */
-	agentStart(): void {
+	agentStart(now = 0): void {
 		this.working = true;
+		this.waitStartedAt = now;
+		this.lastContentAt = 0;
+		this.activeTools.clear();
 		this.turnActive = false;
 		this.requestSentTime = 0;
 		this.messageLive = false;
@@ -198,7 +225,9 @@ export class TpsTracker {
 	}
 
 	beforeProviderRequest(now: number): void {
-		if (this.turnActive) this.requestSentTime = now;
+		if (!this.turnActive) return;
+		this.requestSentTime = now;
+		this.waitStartedAt = now;
 	}
 
 	messageStart(now: number, usage?: TpsUsage): void {
@@ -224,6 +253,7 @@ export class TpsTracker {
 		this.streamedTextLen = 0;
 		this.streamedThinkLen = 0;
 		this.streamedToolCallLen = 0;
+		this.lastContentAt = 0;
 		// Nothing streamed yet, so a count coming from `message_start` is current
 		// until the first content delta arrives.
 		this.usageAnchorChars = 0;
@@ -254,9 +284,15 @@ export class TpsTracker {
 		}
 
 		const hasContent = this.streamedChars() > 0 || (delta.hasThinkingContent ?? false);
+		const newContent = (delta.text ?? 0) + (delta.thinking ?? 0) + (delta.toolCall ?? 0) > 0;
 		// First content (text, thinking or tool-call arguments) marks TTFT and starts
 		// the TPS window.
-		if (this.firstContentTime === 0 && hasContent) this.firstContentTime = now;
+		if (this.firstContentTime === 0 && hasContent) {
+			this.firstContentTime = now;
+			this.lastContentAt = now;
+		} else if (newContent) {
+			this.lastContentAt = now;
+		}
 		if (this.firstContentTime > 0) this.recordRecent(now);
 
 		this.refreshTps(now, this.outputTokensNow());
@@ -297,10 +333,21 @@ export class TpsTracker {
 		this.totalOutput += reportedOutput;
 		this.liveUsageInput = 0;
 		this.liveUsageOutput = 0;
+		// After a message ends the next step is either the following model request
+		// (retry / continuation) or a tool execution, which overrides this phase.
+		this.waitStartedAt = now;
 	}
 
-	toolStart(): void {
+	toolStart(toolCallId: string, toolName: string, now = Date.now()): void {
 		this.toolCount++;
+		this.activeTools.set(toolCallId, { name: toolName, startedAt: now });
+	}
+
+	toolEnd(toolCallId: string, now = Date.now()): void {
+		this.activeTools.delete(toolCallId);
+		// All tools done: wait for the model's next response. Parallel calls keep the
+		// phase in waiting-tool until the last one settles.
+		if (this.activeTools.size === 0) this.waitStartedAt = now;
 	}
 
 	/** Agent run finished: keep the numbers, switch the line to its muted idle look. */
@@ -308,6 +355,44 @@ export class TpsTracker {
 		this.working = false;
 		this.turnActive = false;
 		this.requestSentTime = 0;
+		this.activeTools.clear();
+	}
+
+	/**
+	 * What the current agent run is waiting on right now, or null when idle.
+	 *
+	 * Distinguishes the two stalls users cannot tell apart from the spinner alone:
+	 * waiting for the model response (network / prefill) vs waiting for a tool
+	 * result. Once content arrives it reports streaming, and after
+	 * `STREAM_STALL_MS` without another content delta it reports a stalled stream
+	 * so a silent hang does not keep looking like healthy output.
+	 */
+	phase(now: number): PhaseSnapshot | null {
+		if (!this.working) return null;
+
+		if (this.activeTools.size > 0) {
+			let toolName: string | undefined;
+			let startedAt = Number.POSITIVE_INFINITY;
+			for (const tool of this.activeTools.values()) {
+				toolName ??= tool.name;
+				startedAt = Math.min(startedAt, tool.startedAt);
+			}
+			return {
+				phase: "waiting-tool",
+				elapsedMs: Math.max(now - startedAt, 0),
+				toolName,
+				toolCount: this.activeTools.size,
+			};
+		}
+
+		if (this.messageLive && this.firstContentTime > 0) {
+			const sinceContent = Math.max(now - this.lastContentAt, 0);
+			if (sinceContent >= STREAM_STALL_MS) return { phase: "stalled", elapsedMs: sinceContent };
+			return { phase: "streaming", elapsedMs: Math.max(now - this.firstContentTime, 0) };
+		}
+
+		const waitingSince = this.waitStartedAt || this.msgStartTime || 0;
+		return { phase: "waiting-model", elapsedMs: Math.max(now - waitingSince, 0) };
 	}
 
 	/** Current numbers, or null when this agent run produced nothing yet. */
@@ -521,6 +606,30 @@ export function presetColor(name: string): StatsColor {
 export function presetIdleColor(name: string): StatsColor {
 	const codes = PRESET_CODES[name] ?? PRESET_CODES.mono;
 	return (_role, text) => paint(codes.duration)(text);
+}
+
+// ── phase label ──────────────────────────────────────────────────────────
+
+/** Short tool name for the status line; long tool names keep the phase readable. */
+function shortToolName(name: string): string {
+	return name.length > 12 ? `${name.slice(0, 11)}…` : name;
+}
+
+/** Border status text for the current agent phase (e.g. `等模型 1.2s`, `等工具 bash 3.0s`). */
+export function formatPhaseLabel(p: PhaseSnapshot): string {
+	switch (p.phase) {
+		case "waiting-model":
+			return `等模型 ${formatDuration(p.elapsedMs)}`;
+		case "streaming":
+			return "输出中";
+		case "stalled":
+			return `模型停顿 ${formatDuration(p.elapsedMs)}`;
+		case "waiting-tool": {
+			const name = p.toolName ? ` ${shortToolName(p.toolName)}` : "";
+			const more = p.toolCount !== undefined && p.toolCount > 1 ? `+${p.toolCount - 1}` : "";
+			return `等工具${name}${more} ${formatDuration(p.elapsedMs)}`;
+		}
+	}
 }
 
 // ── stats line ───────────────────────────────────────────────────────────

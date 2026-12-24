@@ -17,10 +17,13 @@ import {
 import {
 	buildStatsLine,
 	composeTopBorder,
+	formatPhaseLabel,
 	PRESET_NAMES,
 	presetColor,
 	presetIdleColor,
 	TpsTracker,
+	WAIT_WARN_MS,
+	type PhaseSnapshot,
 	type StatsColor,
 	type StatsRole,
 } from "./tps.ts";
@@ -68,6 +71,20 @@ function statsColorizer(theme: AppTheme, preset: string, idle: boolean): StatsCo
 	if (preset !== "theme") return idle ? presetIdleColor(preset) : presetColor(preset);
 	if (idle) return (_role, text) => theme.fg("muted", text);
 	return (role, text) => theme.fg(THEME_ROLES[role], text);
+}
+
+/** Phase label colors: green while output flows, yellow when it stalls, accent for tools. */
+function phaseRole(phase: PhaseSnapshot): ThemeColorName {
+	switch (phase.phase) {
+		case "streaming":
+			return "success";
+		case "stalled":
+			return "warning";
+		case "waiting-tool":
+			return "accent";
+		case "waiting-model":
+			return phase.elapsedMs >= WAIT_WARN_MS ? "warning" : "muted";
+	}
 }
 
 // ── editor ───────────────────────────────────────────────────────────────
@@ -126,6 +143,26 @@ class StatsEditor extends CustomEditor {
 		const indicator = this.indicator;
 		if (!this.embedWorkingStatus || !indicator || allowance <= 0) return undefined;
 
+		// The native working spinner says "Working" for both a slow model and a
+		// running tool. Replace its label with the current phase so the stall is
+		// distinguishable at a glance; retry/compaction keep their own text.
+		if (indicator.kind === "working") {
+			const phase = this.deps.tracker.phase(Date.now());
+			if (phase) {
+				const label = formatPhaseLabel(phase);
+				const spinner = indicator.renderSpinnerInBorder(allowance);
+				const spinnerWidth = visibleWidth(spinner);
+				const gap = spinnerWidth > 0 ? 1 : 0;
+				if (spinnerWidth + gap + visibleWidth(label) <= allowance) {
+					const color = this.deps.getTheme();
+					return `${spinner}${gap ? " " : ""}${color.fg(phaseRole(phase), label)}`;
+				}
+				// Too narrow for the phase text: degrade to the bare spinner, like pi's
+				// own working indicator does.
+				return spinnerWidth > 0 ? spinner : undefined;
+			}
+		}
+
 		const status = indicator.renderInBorder(allowance);
 		if (visibleWidth(status) > 0) return status;
 
@@ -172,7 +209,7 @@ export default function (pi: ExtensionAPI) {
 	// ── TPS tracking (absorbed from pi-tps) ──
 
 	pi.on("agent_start", () => {
-		tracker.agentStart();
+		tracker.agentStart(Date.now());
 		repaint();
 	});
 
@@ -183,7 +220,10 @@ export default function (pi: ExtensionAPI) {
 		repaint();
 	});
 
-	pi.on("before_provider_request", () => tracker.beforeProviderRequest(Date.now()));
+	pi.on("before_provider_request", () => {
+		tracker.beforeProviderRequest(Date.now());
+		repaint();
+	});
 
 	pi.on("message_start", (event) => {
 		if (event.message.role !== "assistant") return;
@@ -229,12 +269,15 @@ export default function (pi: ExtensionAPI) {
 		repaint();
 	});
 
-	pi.on("tool_execution_start", () => {
-		tracker.toolStart();
+	pi.on("tool_execution_start", (event) => {
+		tracker.toolStart(event.toolCallId, event.toolName, Date.now());
 		repaint();
 	});
 
-	pi.on("tool_execution_end", () => repaint());
+	pi.on("tool_execution_end", (event) => {
+		tracker.toolEnd(event.toolCallId, Date.now());
+		repaint();
+	});
 
 	// The run is over: keep the numbers on screen (muted) instead of clearing
 	// them — pi-execution-time already reports the elapsed time in the footer.
