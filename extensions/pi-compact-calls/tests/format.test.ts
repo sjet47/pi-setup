@@ -3,6 +3,7 @@ import test from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import {
 	captureText,
+	codemodeCallLine,
 	composeHeader,
 	composeToolLine,
 	countLines,
@@ -15,6 +16,7 @@ import {
 	previewModeOf,
 	selectPreview,
 	shortenPath,
+	stripCodemodeHeader,
 	summaryOf,
 	toolState,
 	type ToolView,
@@ -294,4 +296,35 @@ test("composeToolLine: error tail shares the leftover width", () => {
 	assert.ok(!tiny.includes("—"));
 	assert.ok(tiny.endsWith("(0.0s)"));
 	assert.ok(visibleWidth(tiny) <= 30);
+});
+
+test("summaryOf: codemode shows the first statement, skipping the @options directive", () => {
+	assert.equal(summaryOf("codemode", { code: "const a = 1;" }), "const a = 1;");
+	assert.equal(summaryOf("codemode", { code: "const a = 1;\nreturn a;" }), "const a = 1; …");
+	assert.equal(
+		summaryOf("codemode", { code: '// @options: {"timeout_ms": 60000}\nconst a = 1;\nreturn a;' }),
+		"const a = 1; …",
+	);
+	// Options as the only line: still summarize it rather than returning nothing.
+	assert.equal(summaryOf("codemode", { code: '// @options: {"timeout_ms": 60000}' }), '// @options: {"timeout_ms": 60000}');
+	assert.equal(summaryOf("codemode", { code: "  \n\n" }), "…");
+	assert.equal(summaryOf("codemode", {}), "…");
+});
+
+test("stripCodemodeHeader: drops the Script … / Wall time / Output header", () => {
+	assert.equal(stripCodemodeHeader("Script completed\nWall time 0.1 seconds\nOutput:\n\nhello\n"), "hello\n");
+	assert.equal(stripCodemodeHeader("Script failed\nWall time 12.3 seconds\nOutput:\npartial"), "partial");
+	assert.equal(stripCodemodeHeader("Script completed\nWall time 0.0 seconds\nOutput:\n"), "");
+	assert.equal(stripCodemodeHeader("plain output"), "plain output");
+});
+
+test("codemodeCallLine: one line per nested call, status glyph and duration included", () => {
+	assert.equal(
+		codemodeCallLine({ name: "read", args: '{"path":"a.ts"}', status: "ok", durationMs: 12 }),
+		'✓ read {"path":"a.ts"} 12ms',
+	);
+	assert.equal(codemodeCallLine({ name: "bash", args: "{}", status: "error", durationMs: 1500, error: "exit 1" }), "✗ bash {} 1.5s — exit 1");
+	assert.equal(codemodeCallLine({ name: "grep", args: "", status: "cancelled" }), "⊘ grep");
+	assert.equal(codemodeCallLine({ name: "models.classify", args: "{}", status: "running" }), "… models.classify {}");
+	assert.equal(codemodeCallLine({}), "… ?");
 });

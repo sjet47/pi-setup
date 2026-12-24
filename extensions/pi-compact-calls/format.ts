@@ -227,12 +227,30 @@ export function formatDuration(ms: number): string {
 	return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+/** A multi-line source text shows its first line plus " …". */
+function multilineSummary(lines: readonly string[]): string {
+	const nonEmpty = lines.filter((line) => line.trim().length > 0);
+	if (nonEmpty.length === 0) return "…";
+	return nonEmpty.length > 1 ? `${oneLine(nonEmpty[0], SUMMARY_HARD_LIMIT - 2)} …` : oneLine(nonEmpty[0]);
+}
+
 /** A multi-line command shows its first non-empty line plus " …". */
 function bashSummary(command: unknown): string {
 	if (typeof command !== "string") return "…";
-	const lines = command.split("\n").filter((line) => line.trim().length > 0);
-	if (lines.length === 0) return "…";
-	return lines.length > 1 ? `${oneLine(lines[0], SUMMARY_HARD_LIMIT - 2)} …` : oneLine(lines[0]);
+	return multilineSummary(command.split("\n"));
+}
+
+/** codemode's script: first statement, skipping the leading `// @options:` directive. */
+function codeSummary(code: unknown): string {
+	if (typeof code !== "string") return "…";
+	const lines = code.split("\n");
+	const firstIndex = lines.findIndex((line) => line.trim().length > 0);
+	if (firstIndex < 0) return "…";
+	const rest = lines.slice(firstIndex + 1);
+	if (/^\s*\/\/\s*@options\b/.test(lines[firstIndex]!) && rest.some((line) => line.trim().length > 0)) {
+		return multilineSummary(rest);
+	}
+	return multilineSummary(lines.slice(firstIndex));
 }
 
 /** read's 1-based offset/limit as `:120-180`, `:120+` (offset only) or `:1-50` (limit only). */
@@ -249,6 +267,8 @@ export function summaryOf(name: string, rawArgs: any): string {
 	switch (name) {
 		case "bash":
 			return bashSummary(args.command);
+		case "codemode":
+			return codeSummary(args.code);
 		case "read":
 			return oneLine(shortenPath(String(args.path ?? "…")) + readRange(args.offset, args.limit));
 		case "write":
@@ -313,6 +333,36 @@ export function countLines(content: unknown): number {
 	if (text.length === 0) return 0;
 	const breaks = text.split("\n").length - 1;
 	return text.endsWith("\n") ? breaks : breaks + 1;
+}
+
+/**
+ * codemode prefixes every result with a "Script completed/failed / Wall time … /
+ * Output:" header block (pi's own renderer drops it too). Call it before trimming:
+ * the header is one content item, so joining adds a newline right after "Output:".
+ */
+export function stripCodemodeHeader(text: string): string {
+	return text.replace(/^Script (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n\n?/, "");
+}
+
+/** A nested tool call's duration, in the same units pi's codemode renderer uses. */
+function nestedCallDuration(ms: unknown): string {
+	if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
+	return ms < 1000 ? `${Math.round(ms)}ms` : formatDuration(ms);
+}
+
+/**
+ * One nested tool call of a codemode script as a plain line, mirroring what pi's own
+ * codemode renderer lists: `✓ read {"path":"a.ts"} 12ms` (styling is applied by the caller).
+ */
+export function codemodeCallLine(rawCall: any): string {
+	const status = rawCall?.status;
+	const icon = status === "ok" ? "✓" : status === "error" ? "✗" : status === "cancelled" ? "⊘" : "…";
+	const name = String(rawCall?.name ?? "?");
+	const args = typeof rawCall?.args === "string" ? rawCall.args : rawCall?.args === undefined ? "" : JSON.stringify(rawCall.args);
+	const duration = nestedCallDuration(rawCall?.durationMs);
+	let line = `${icon} ${name}${args ? ` ${args}` : ""}${duration ? ` ${duration}` : ""}`;
+	if (rawCall?.error) line += ` — ${oneLine(rawCall.error)}`;
+	return line;
 }
 
 /**

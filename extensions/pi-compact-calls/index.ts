@@ -1,5 +1,5 @@
 /**
- * pi-compact-calls — fold consecutive built-in tool calls into one compact block.
+ * pi-compact-calls — fold consecutive tool calls (the built-in tools plus codemode) into one compact block.
  *
  * A block is a run of consecutive built-in tool calls. While it runs, the collapsed
  * block is two lines — the header plus the call in progress:
@@ -38,7 +38,8 @@
  *
  * Design notes:
  *
- * - The 7 built-in tools are drawn by `pi.registerToolRenderer()`: pi keeps its own
+ * - The 7 built-in tools and the built-in extension tool `codemode` are drawn by
+ *   `pi.registerToolRenderer()`: pi keeps its own
  *   tool definitions (description / promptSnippet / promptGuidelines, constrained
  *   sampling, native execute) and this extension only supplies renderers for them.
  *   That also leaves the active set entirely to `defaultTools` / `--tools`, so
@@ -98,6 +99,7 @@ import { truncateToWidth } from "@earendil-works/pi-tui";
 import type { Component } from "@earendil-works/pi-tui";
 import {
 	captureText,
+	codemodeCallLine,
 	composeHeader,
 	composeToolLine,
 	countLines,
@@ -114,6 +116,7 @@ import {
 	replayGroups,
 	selectPreview,
 	shouldSealText,
+	stripCodemodeHeader,
 	summaryOf,
 	toolCallIdsAfterBoundary,
 	toolState,
@@ -153,8 +156,12 @@ const SUB_INDENT_RAIL = "│   ";
 const RAIL_MID = "├ ";
 const RAIL_END = "└ ";
 
-const BUILTIN_TOOLS = ["read", "bash", "edit", "write", "find", "grep", "ls"] as const;
-const BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set(BUILTIN_TOOLS);
+// codemode ships as a built-in *extension* (registered as `builtin:codemode`), but it
+// is folded like the 7 built-in tools: ownsTool() accepts any `builtin:<name>` path, so
+// codemode's own rich renderer is replaced by our compact rows while its definition
+// (description, loadout, grammar sampling, execute) stays untouched.
+const FOLDED_TOOLS = ["read", "bash", "edit", "write", "find", "grep", "ls", "codemode"] as const;
+const FOLDED_TOOL_NAMES: ReadonlySet<string> = new Set(FOLDED_TOOLS);
 
 /** Render context type without importing it (it is not exported from the package root). */
 type RenderContext = Parameters<NonNullable<ToolRenderers["renderCall"]>>[2];
@@ -181,6 +188,8 @@ type ToolEntry = {
 	resultLineCount: number;
 	/** Last meaningful output line, shown on the tool line when the call failed. */
 	errorTail: string;
+	/** codemode only: nested tool calls of the script, one plain line each (expanded view). */
+	nestedCalls?: string[];
 	/** edit only: `details.diff`, cut to whole lines within DIFF_TEXT_LIMIT. */
 	diff?: string;
 	/** edit only: counted on the full diff before it was cut. */
@@ -283,7 +292,7 @@ function buildReplaySpec(ctx: ExtensionContext): Map<string, ToolGroup> | undefi
 			.buildContextEntries()
 			.flatMap((entry) => sessionEntryToContextMessages(entry));
 		const spec = new Map<string, ToolGroup>();
-		for (const ids of replayGroups(messages, (toolName) => BUILTIN_TOOL_NAMES.has(toolName))) {
+		for (const ids of replayGroups(messages, (toolName) => FOLDED_TOOL_NAMES.has(toolName))) {
 			// Stored blocks are finished by definition, so they render as their stat line.
 			const group: ToolGroup = { expanded: false, closed: true, replay: true, order: ids, tools: [] };
 			for (const id of ids) spec.set(id, group);
@@ -463,11 +472,11 @@ function entryDuration(entry: ToolEntry): string | undefined {
 /** Keep a bounded copy of the result text (live output included) on the entry. */
 function captureResult(entry: ToolEntry, result: any): void {
 	const content = Array.isArray(result?.content) ? result.content : [];
-	const full = content
+	const joined = content
 		.filter((item: any) => item?.type === "text")
 		.map((item: any) => String(item.text ?? ""))
-		.join("\n")
-		.trim();
+		.join("\n");
+	const full = (entry.name === "codemode" ? stripCodemodeHeader(joined) : joined).trim();
 	const captured = captureText(full, RESULT_TEXT_LIMIT, previewModeOf(entry.name));
 	entry.resultText = captured.text;
 	entry.resultLineCount = captured.totalLines;
@@ -481,8 +490,13 @@ function absorbThinking(entry: ToolEntry, text: string): void {
 	entry.thinkingLineCount = captured.totalLines;
 }
 
-/** Remember an edit's diff (bounded) plus the stats of the full diff. */
+/** Remember an edit's diff (bounded) plus the stats of the full diff, and codemode's nested calls. */
 function captureDetails(entry: ToolEntry, result: any): void {
+	if (entry.name === "codemode") {
+		const calls = result?.details?.calls;
+		if (Array.isArray(calls)) entry.nestedCalls = calls.map(codemodeCallLine);
+		return;
+	}
 	const diff = result?.details?.diff;
 	if (entry.name !== "edit" || typeof diff !== "string" || diff.length === 0) return;
 	entry.diffStat = diffStat(diff);
@@ -539,6 +553,10 @@ function statOf(entry: ToolEntry): string {
 		const lines = countLines(entry.args.content);
 		return fg("muted", `${lines} line${lines === 1 ? "" : "s"}`);
 	}
+	if (entry.name === "codemode" && typeof entry.args?.code === "string") {
+		const lines = countLines(entry.args.code);
+		return fg("muted", `${lines} line${lines === 1 ? "" : "s"}`);
+	}
 	return "";
 }
 
@@ -587,9 +605,20 @@ function diffPreviewLines(entry: ToolEntry, contentWidth: number, lead: string):
 /** Result preview rows for an expanded block (live output included while running). */
 function resultPreviewLines(entry: ToolEntry, contentWidth: number, lead: string = SUB_INDENT): string[] {
 	if (entry.diff && !entry.isError) return diffPreviewLines(entry, contentWidth, lead);
-	const preview = selectPreview(entry.resultText, EXPANDED_RESULT_LINES, previewModeOf(entry.name), entry.resultLineCount);
 	const note = (text: string) => `${fg("dim", lead)}${fg("muted", text)}`;
 	const rows: string[] = [];
+	// codemode: the nested tool calls the script made come first, then its output. They
+	// never become rows of their own (they never reach the model as tool calls), so
+	// without this the expanded block would only show the script's output.
+	const nested = entry.nestedCalls ?? [];
+	if (nested.length > 0) {
+		const shown = selectPreview(nested.join("\n"), EXPANDED_RESULT_LINES, "tail", nested.length);
+		if (shown.hidden > 0) rows.push(note(`… ${shown.hidden} earlier calls`));
+		for (const line of shown.lines) {
+			rows.push(fg("dim", lead) + truncateToWidth(fg("toolOutput", line), Math.max(1, contentWidth - lead.length), "…"));
+		}
+	}
+	const preview = selectPreview(entry.resultText, EXPANDED_RESULT_LINES, previewModeOf(entry.name), entry.resultLineCount);
 	// bash shows its last lines, so the omitted part comes first.
 	if (preview.hidden > 0 && preview.mode === "tail") rows.push(note(`… ${preview.hidden} earlier lines`));
 	for (const line of preview.lines) {
@@ -902,7 +931,7 @@ export default function (pi: ExtensionAPI) {
 	 * session that had it); then that definition's own renderers stay in charge.
 	 */
 	const ownsTool = (name: string): boolean => {
-		if (!BUILTIN_TOOL_NAMES.has(name)) return false;
+		if (!FOLDED_TOOL_NAMES.has(name)) return false;
 		try {
 			const registered = pi.getAllTools().find((tool) => tool.name === name);
 			// A built-in is registered as exactly `builtin:<name>`; an extension (even a
@@ -972,7 +1001,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("tool_execution_start", (event) => {
 		live = true;
-		if (!BUILTIN_TOOL_NAMES.has(event.toolName)) {
+		if (!FOLDED_TOOL_NAMES.has(event.toolName)) {
 			const index = lastAssistantContent.findIndex((block: any) => block?.type === "toolCall" && block.id === event.toolCallId);
 			if (index >= 0) splitGroupsAtBoundary(lastAssistantContent, index);
 			else splitGroupAtForeignTool();

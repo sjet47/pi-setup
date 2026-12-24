@@ -1,6 +1,6 @@
 # pi-compact-calls
 
-把连续的内置工具调用（`read` / `bash` / `edit` / `write` / `find` / `grep` / `ls`）折叠成一个紧凑块。
+把连续的内置工具调用（`read` / `bash` / `edit` / `write` / `find` / `grep` / `ls` / `codemode`）折叠成一个紧凑块。
 
 一轮里连续的工具调用（中间没有可见正文）合成一块。折叠态最多 2 行 —— 块头 + 一条活动行：
 
@@ -60,9 +60,9 @@
 | 出现可见正文 / 新用户消息 / `agent_end` | 结束当前块，之后的工具调用另起一块 |
 | 非内置工具 | 在它的位置断块：已执行的留在旧块，还在排队（queued）的内置调用移到新块，视觉顺序与 transcript 一致 |
 | 折叠态 | 运行中：块头 + 1 条活动行（`└` rail）；块封口且无调用在跑：只剩块头 1 行 |
-| 展开态（`Ctrl+O`） | 每个工具一行（带树杈）+ 结果预览，运行中也能看到流式输出。`bash` 取**末** 5 行（上方 `… N earlier lines`）；`read`/`grep`/`find`/`ls`/`write` 取前 5 行（下方 `… N more lines`）；`edit` 成功时渲染 diff（pi 原生 `renderDiff`，最多 20 行）而不是 `Successfully replaced…` |
+| 展开态（`Ctrl+O`） | 每个工具一行（带树杈）+ 结果预览，运行中也能看到流式输出。`bash` 取**末** 5 行（上方 `… N earlier lines`）；`read`/`grep`/`find`/`ls`/`write`/`codemode` 取前 5 行（下方 `… N more lines`）；`edit` 成功时渲染 diff（pi 原生 `renderDiff`，最多 20 行）而不是 `Successfully replaced…`；`codemode` 在输出上方列出脚本发起的嵌套工具调用（最多 5 条，上方 `… N earlier calls`），结果头（`Script completed / Wall time / Output:`）会被剥掉 |
 | 工具行排版 | 按终端宽度：先保 rail + 图标 + 工具名 + 统计 + 耗时，剩余宽度给摘要，超出用 `…` 截断 —— 窄终端下耗时不会被截掉。失败行的错误末行与摘要分享剩余宽度（最多占一半，摘要短则更多；截断后不足 12 列就不显示） |
-| 摘要内容 | `read` 带范围（`foo.ts:120-179` / 只有 offset 时 `:120+` / 只有 limit 时 `:1-50`）；`grep` 带 glob（`TODO in src [*.ts]`）；多行 `bash` 只显示首个非空行 + ` …`；`edit` 追加 `+N −M`（按 `details.diff` 计数）；`write` 追加 `N lines`（参数流式生成时实时增长） |
+| 摘要内容 | `read` 带范围（`foo.ts:120-179` / 只有 offset 时 `:120+` / 只有 limit 时 `:1-50`）；`grep` 带 glob（`TODO in src [*.ts]`）；多行 `bash` 只显示首个非空行 + ` …`；`codemode` 显示脚本首个非空行（跳过 `// @options:` 指令行）+ ` …`；`edit` 追加 `+N −M`（按 `details.diff` 计数）；`write` / `codemode` 追加 `N lines`（参数流式生成时实时增长） |
 | 失败行的错误末行 | 输出的最后一个非空行；bash 的 `Command exited with code N` 没有信息量，取它的上一行并追加 `(exit N)`，同时去掉 `/bin/bash: line 1: ` 前缀；无输出时只显示 `exit N` |
 | 中断（Esc） | 没执行的调用不会显示 `✓`：pi 给出 `Operation aborted` 结果的显示 `✗`，没有任何结果的保持 `○`（只管工具行 —— 块头永远不带状态图标） |
 | 恢复历史会话 / `/tree` / `/reload` / 压缩后重放 | **也折叠**：重放行没有实时事件，分组由**会话消息离线算出**（`format.ts` 的 `replayGroups`，规则与 live 一致），所以历史批次同样只留统计行（无耗时——存下来的转录没有执行计时），`Ctrl+O` 展开后照样看到每个工具与结果预览。分组在 `session_start` / `session_tree` / `session_compact` 重算 |
@@ -83,7 +83,7 @@
 
 - **不 patch 其他任何 prototype**。分块靠「leader 行」：每组第一个工具行渲染整块，其他成员渲染 0 行。唯一例外是 thinking：pi 没有 per-message 钩子（`registerMessageRenderer` 只管 custom 消息；markdown transformer 只在 thinking 可见时跑），所以 `installThinkingFold()` 包裹了从包根导出的 `AssistantMessageComponent.prototype.updateContent`（详见下方「thinking 怎么折」）。
 - 0 行必须配合 `renderShell: "self"`：默认 shell 下即使内容为空，`ToolExecutionComponent` 自带的 `Spacer(1)` 仍会留下一个空行。
-- 工具渲染走 **`pi.registerToolRenderer()`**：内置工具的**定义完全不动**（description / promptSnippet / promptGuidelines / constrainedSampling 与原生 execute 都还是 pi 自己那份），扩展只在 resolver 里给出 `{ renderShell: "self", renderCall, renderResult }`。因此 active set 也只是 `defaultTools` / `--tools` 的事，`-ls` 照样能关掉 `ls`（早先靠「重注册 + `defaultActive: false` + 转发 execute」模拟，已删）。resolver 只在**注册表里那份路径恰好是 `builtin:<name>`**（pi 内置定义的注册方式）时才接管，名字被别的扩展覆盖时 `next()` 让原 renderer 留任（MCP 工具即使叫 `read`，路径也是 `builtin:mcp`，不会被劫走）。（对照：pi-compact-ui 手写定义重注册，把描述退化成 `Built-in bash (rendering handled by compact-ui group)`，并丢掉 0.86.1 的 strict JSON-schema 采样。）
+- 工具渲染走 **`pi.registerToolRenderer()`**：内置工具（含 `codemode` 这个内置扩展）的**定义完全不动**（description / promptSnippet / promptGuidelines / constrainedSampling 与原生 execute 都还是 pi 自己那份），扩展只在 resolver 里给出 `{ renderShell: "self", renderCall, renderResult }`。因此 active set 也只是 `defaultTools` / `--tools` 的事，`-ls` 照样能关掉 `ls`（早先靠「重注册 + `defaultActive: false` + 转发 execute」模拟，已删）。resolver 只在**注册表里那份路径恰好是 `builtin:<name>`**（pi 内置定义的注册方式）时才接管，名字被别的扩展覆盖时 `next()` 让原 renderer 留任（MCP 工具即使叫 `read`，路径也是 `builtin:mcp`，不会被劫走）。（对照：pi-compact-ui 手写定义重注册，把描述退化成 `Built-in bash (rendering handled by compact-ui group)`，并丢掉 0.86.1 的 strict JSON-schema 采样。）
 - pi 每帧全量重渲染整棵树、不做 dirty 跳过，所以 leader 会自动带上后加入的工具；重绘由 pi 自己的工具事件 + 我们的 spinner 定时器（100ms）驱动，定时器复用 `context.invalidate()`（内部已调 `ui.requestRender()`），因此**不需要通过 widget 去偷 TUI 实例**。
 - 分块边界：`message_start(user)`（新的一轮 ⇒ 新块）、`tool_execution_start` 里非内置工具名（⇒ 在该处拆块）、出现可见正文（`text_*` 事件且对应块非空 ⇒ 断块）；`agent_end` 也封口。assistant 消息边界**不**断开。
 - **重放分组**（`/reload`、`-c`、`/tree`、压缩后）：重放行没有任何 `tool_execution_*` 事件，所以分组不用事件推，而是把会话消息再折一遍——`ctx.sessionManager.buildContextEntries()` → `sessionEntryToContextMessages` → 纯函数 `replayGroups`（`tests/replay.test.ts`）得到「哪些 toolCallId 同块 + 转录顺序」，`renderCall` 按 id 挂组（幂等）。`session_start` / `session_tree` / `session_compact` 时 `regroupFromSession()` 重算它并清掉所有行的组。
@@ -131,7 +131,7 @@ node --test tests/*.test.ts
 - 重放分组由会话消息离线算出（`format.ts` 的 `replayGroups`）：只在「正文 / 新用户消息 / 非内置工具」处断开（与 live 同规则），不重建 live 当时的排队细节（反正都执行完了）。分组在 `session_start` / `session_tree` / `session_compact` 重算；`/reload` 是「先恢复 chat 再发 `session_start`」，所以那次的分组是事后补的（见「实现要点」）。
 - 重放组记录自己的 `order`（转录里的 id 顺序）：行加入组的顺序并不保证（一次 repaint 可能先把最后一行弄成 leader），leader 必须按转录顺序定。
 - 块上**点击**展开依赖该行的 result 已经存在（pi 的 `createResultRegion` 先判 `this.result`），所以第一个工具还在跑时点击无效；`Ctrl+O` 任何时候都好用。
-- 非内置工具不参与分块。`registerToolRenderer` 对任意工具名都生效，技术上可以把 subagent / MCP 的行也接管过来，但那要把人家的 renderer 嵌进我们的块里渲染，本期没做；这些名字 `next()` 原样放行。`powershell`（第 8 个内置工具）同样不在名单里，于是它在自己的位置断块。
+- 非内置工具不参与分块。`registerToolRenderer` 对任意工具名都生效，技术上可以把 subagent / MCP 的行也接管过来，但那要把人家的 renderer 嵌进我们的块里渲染，本期没做；这些名字 `next()` 原样放行。`powershell` 同样不在名单里，于是它在自己的位置断块。`codemode` 是内置扩展（注册路径 `builtin:codemode`，`sourceInfo.source` 同样是 builtin），按 `builtin:<name>` 路径收纳进折叠名单，原生 renderer（脚本 + 嵌套调用列表）被替换成上面的紧凑行。
 - 需要 **pi ≥ 1.0.1**（`pi.registerToolRenderer` 的引入版本）；仓库 `devDependencies` 已跟到 `^1.0.0`。
 - 每个块前面都有一个 pi 强制的空行：`ToolExecutionComponent.render()` 在 `renderShell: "self"` 下硬编码 `lines.push("")`（仅内容非空时），扩展内去不掉；所以块与上面的正文/上一块之间总隔一个空行。
 - **thinking 的吸收范围**：一条消息里，只要后面跟着一个会被折叠的工具调用，它前面的 thinking run 就被拿走——**中间隔着正文也算**（正文与块属于同一步）。保留原生 `Thinking...` 行的只有：尾部 run（后面没有工具调用，通常就是最终回答前的思考）与「后面只跟非内置工具（subagent/MCP）」的 run。live 与重放（含 `/reload`、`/tree`）行为一致。
@@ -145,6 +145,12 @@ node --test tests/*.test.ts
 - `Ctrl+O to expand` 是写死的文案，不跟随 `app.tools.expand` 的改键。
 - 主题从 renderer 参数里取最新值（pi 没有主题切换事件），切换主题后需等一次重绘才刷新。
 - 未实现 pi-compact-ui 的 `worked for Xs` 分隔线、compaction 行紧凑化、代码围栏面板美化 —— 这些要么需要额外 patch，要么与折叠无关。
+
+## 验证记录（2026-11-09 第十二轮，收纳 codemode）
+
+`codemode`（内置扩展，注册路径 `builtin:codemode`）原先不在折叠名单里 → 每个调用按非内置工具处理、在原位断块，还走它自己的大块 renderer。改动：`format.ts` 加 `summaryOf("codemode")`（脚本首个非空行，跳过 `// @options:` 指令行，多行加 ` …`）、`stripCodemodeHeader()`（剥掉 `Script completed / Wall time / Output:` 头）、`codemodeCallLine()`（嵌套工具调用一行一条，镜像原生 renderer 的图标与耗时）；`index.ts` 把名单扩为 `FOLDED_TOOLS`（含 `codemode`，`ownsTool` 的 `builtin:<name>` 规则无需改）、`codemode` 工具行带 `N lines` 统计、展开态在输出上方列出最近 5 条嵌套调用（`… N earlier calls`）。
+
+验证：本扩展单测 `node --test tests/*.test.ts` 45 项全过；`npm run typecheck` 只剩 pi-execution-time(5) + pi-shots(2) 既有报错。未做 tmux 抓屏：界面由用户 `/reload` 自行确认。
 
 ## 验证记录（2026-10-05 第十一轮，活动行不再优先显示失败）
 
