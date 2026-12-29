@@ -7,14 +7,14 @@ import { SCRATCH_ENV_VAR, scratchpadDirFor, scratchpadRoot } from "../paths.ts";
 const SESSION_ID = "11111111-2222-4333-8444-555555555555";
 
 test("scratchpadRoot / scratchpadDirFor honor the per-user tmp root", () => {
-	assert.equal(SCRATCH_ENV_VAR, "PI_NOTE_SCRATCHPAD_DIR");
+	assert.equal(SCRATCH_ENV_VAR, "PI_SCRATCHPAD_DIR");
 	const root = scratchpadRoot("/scratchbase", 1000);
-	assert.equal(root, join("/scratchbase", "pi-note-1000"));
+	assert.equal(root, join("/scratchbase", "pi-scratchpad-1000"));
 	const dir = scratchpadDirFor(SESSION_ID, { root });
 	assert.equal(dir, join(root, SESSION_ID));
 	assert.equal(
 		scratchpadDirFor(SESSION_ID, { tmpDir: "/scratchbase", uid: 1000 }),
-		join("/scratchbase", "pi-note-1000", SESSION_ID),
+		join("/scratchbase", "pi-scratchpad-1000", SESSION_ID),
 	);
 });
 

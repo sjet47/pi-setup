@@ -1,6 +1,6 @@
 # pi-note PRD
 
-> 状态：记忆与 `/memory` 部分已迁出至 [`agent-mem`](https://github.com/sjet47/agent-mem)；`extensions/pi-note/` 现仅保留 per-session scratchpad 能力。下方为历史 PRD 归档。
+> 状态：记忆与 `/memory` 部分已迁出至 [`agent-mem`](https://github.com/sjet47/agent-mem)；本扩展已更名为 `extensions/pi-scratchpad/`（`$PI_SCRATCHPAD_DIR`），仅保留 per-session scratchpad 能力。下方为历史 PRD 归档。
 >
 > 本文只定义**行为与验收标准**。pi 插件 API 的用法请查阅 `node_modules/@earendil-works/pi-coding-agent/docs/extensions.md`，本文提到的 API 名称仅作可行性提示。
 

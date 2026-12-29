@@ -19,7 +19,7 @@
     "extensions/pi-cache-graph",
     "extensions/pi-footer",
     "extensions/pi-wordle",
-    "extensions/pi-note",
+    "extensions/pi-scratchpad",
     "extensions/pi-compact-calls",
     "extensions/pi-recap/src",
     "extensions/pi-mr"

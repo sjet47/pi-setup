@@ -14,7 +14,7 @@ test("RULES_TEXT is byte-locked to the golden text", () => {
 
 test("rules text contains only scratchpad guidance and literal env var", () => {
 	assert.ok(RULES_TEXT.startsWith("# Scratchpad"));
-	assert.ok(RULES_TEXT.includes("$PI_NOTE_SCRATCHPAD_DIR"));
+	assert.ok(RULES_TEXT.includes("$PI_SCRATCHPAD_DIR"));
 	assert.ok(!RULES_TEXT.includes("# Memory"));
 	assert.ok(!RULES_TEXT.includes("MEMORY.md"));
 });

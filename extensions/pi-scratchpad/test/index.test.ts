@@ -1,14 +1,14 @@
-// Extension lifecycle tests for scratchpad-only pi-note.
+// Extension lifecycle tests for pi-scratchpad.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, rmSync, statSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import piNoteExtension from "../index.ts";
+import piScratchpadExtension from "../index.ts";
 import { SCRATCH_ENV_VAR, scratchpadDirFor } from "../paths.ts";
 
-test("pi-note sets up scratchpad, expands non-shell tool args, and registers no memory hooks or /memory", () => {
+test("pi-scratchpad sets up scratchpad, expands non-shell tool args, and registers no memory hooks or /memory", () => {
 	const prevEnv = process.env[SCRATCH_ENV_VAR];
-	const sessionId = `pi-note-test-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+	const sessionId = `pi-scratchpad-test-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 	const expectedDir = scratchpadDirFor(sessionId);
 
 	try {
@@ -23,7 +23,7 @@ test("pi-note sets up scratchpad, expands non-shell tool args, and registers no 
 			},
 		} as unknown as ExtensionAPI;
 
-		piNoteExtension(fakePi);
+		piScratchpadExtension(fakePi);
 
 		assert.equal(commands.has("memory"), false);
 		assert.equal(handlers.has("agent_end"), false);
@@ -50,13 +50,13 @@ test("pi-note sets up scratchpad, expands non-shell tool args, and registers no 
 		assert.ok(!promptRes.systemPrompt.includes("# Memory"));
 		assert.equal(promptRes.message, undefined);
 
-		const readInput = { path: "$PI_NOTE_SCRATCHPAD_DIR/out.txt" };
+		const readInput = { path: "$PI_SCRATCHPAD_DIR/out.txt" };
 		handlers.get("tool_call")!({ toolName: "read", input: readInput });
 		assert.equal(readInput.path, `${expectedDir}/out.txt`);
 
-		const bashInput = { command: "ls $PI_NOTE_SCRATCHPAD_DIR" };
+		const bashInput = { command: "ls $PI_SCRATCHPAD_DIR" };
 		handlers.get("tool_call")!({ toolName: "bash", input: bashInput });
-		assert.equal(bashInput.command, "ls $PI_NOTE_SCRATCHPAD_DIR");
+		assert.equal(bashInput.command, "ls $PI_SCRATCHPAD_DIR");
 	} finally {
 		if (prevEnv === undefined) delete process.env[SCRATCH_ENV_VAR];
 		else process.env[SCRATCH_ENV_VAR] = prevEnv;

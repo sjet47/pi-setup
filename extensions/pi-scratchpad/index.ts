@@ -1,18 +1,18 @@
-// pi-note — per-session scratchpad directory for pi.
+// pi-scratchpad — per-session scratchpad directory for pi.
 //
-// Project-level file-based memory and the `/memory` TUI moved to `agent-mem`
-// (https://github.com/sjet47/agent-mem). This extension now owns only the
-// session-scoped scratchpad:
-//   session_start        create 0700 scratchpad dir, export PI_NOTE_SCRATCHPAD_DIR
+// Formerly `pi-note`: project-level file-based memory and the `/memory` TUI
+// moved to `agent-mem` (https://github.com/sjet47/agent-mem). This extension
+// owns only the session-scoped scratchpad:
+//   session_start        create 0700 scratchpad dir, export PI_SCRATCHPAD_DIR
 //   before_agent_start   append scratchpad rules text to the system prompt
-//   tool_call            expand `$PI_NOTE_SCRATCHPAD_DIR` in non-shell tool args
+//   tool_call            expand `$PI_SCRATCHPAD_DIR` in non-shell tool args
 import type { BeforeAgentStartEventResult, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { expandInputStrings } from "./expand.ts";
 import { SCRATCH_ENV_VAR, scratchpadDirFor } from "./paths.ts";
 import { prepareScratchpad } from "./prepare.ts";
 import { buildPromptAppend } from "./prompt.ts";
 
-export default function piNoteExtension(pi: ExtensionAPI) {
+export default function piScratchpadExtension(pi: ExtensionAPI) {
 	// Per-session state. session_start fires on startup/new/resume/fork/reload
 	// (the extension instance is reloaded between sessions).
 	let ready = false;
@@ -34,7 +34,7 @@ export default function piNoteExtension(pi: ExtensionAPI) {
 			scratchDir = "";
 			delete process.env[SCRATCH_ENV_VAR];
 			ctx.ui.notify(
-				`pi-note init failed — scratchpad disabled: ${err instanceof Error ? err.message : String(err)}`,
+				`pi-scratchpad init failed — scratchpad disabled: ${err instanceof Error ? err.message : String(err)}`,
 				"error",
 			);
 		}

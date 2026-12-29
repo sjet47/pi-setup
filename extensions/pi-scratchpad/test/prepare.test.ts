@@ -10,7 +10,7 @@ import { prepareScratchpad } from "../prepare.ts";
 const SESSION_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 
 test("first run creates a 0700 scratchpad dir", () => {
-	const tmpBase = mkdtempSync(join(tmpdir(), "pi-note-tmp-"));
+	const tmpBase = mkdtempSync(join(tmpdir(), "pi-scratchpad-tmp-"));
 	try {
 		const scratchDir = scratchpadDirFor(SESSION_ID, { tmpDir: tmpBase, uid: 1000 });
 		prepareScratchpad(scratchDir);
@@ -24,7 +24,7 @@ test("first run creates a 0700 scratchpad dir", () => {
 });
 
 test("two sessions keep separate scratchpads", () => {
-	const tmpBase = mkdtempSync(join(tmpdir(), "pi-note-tmp-"));
+	const tmpBase = mkdtempSync(join(tmpdir(), "pi-scratchpad-tmp-"));
 	try {
 		const d1 = scratchpadDirFor(SESSION_ID, { tmpDir: tmpBase, uid: 1000 });
 		const d2 = scratchpadDirFor("99999999-0000-4000-8000-000000000000", {
@@ -43,9 +43,9 @@ test("two sessions keep separate scratchpads", () => {
 });
 
 test("init fails when the scratchpad path is blocked by a regular file", () => {
-	const tmpBase = mkdtempSync(join(tmpdir(), "pi-note-tmp-"));
+	const tmpBase = mkdtempSync(join(tmpdir(), "pi-scratchpad-tmp-"));
 	try {
-		const blocker = join(tmpBase, "pi-note-1000");
+		const blocker = join(tmpBase, "pi-scratchpad-1000");
 		writeFileSync(blocker, "not a directory", "utf8");
 		const scratchDir = scratchpadDirFor(SESSION_ID, { tmpDir: tmpBase, uid: 1000 });
 		assert.throws(() => prepareScratchpad(scratchDir));
@@ -55,7 +55,7 @@ test("init fails when the scratchpad path is blocked by a regular file", () => {
 });
 
 test("re-running prepareScratchpad is idempotent", () => {
-	const tmpBase = mkdtempSync(join(tmpdir(), "pi-note-tmp-"));
+	const tmpBase = mkdtempSync(join(tmpdir(), "pi-scratchpad-tmp-"));
 	try {
 		const scratchDir = scratchpadDirFor(SESSION_ID, { tmpDir: tmpBase, uid: 1000 });
 		prepareScratchpad(scratchDir);
