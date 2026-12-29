@@ -1,6 +1,6 @@
 # pi-note PRD
 
-> 状态：已实现并交付（commit `9c3e2d3` + 后续归档 commit）· 代码在 `extensions/pi-note/`，验收 checkbox 见 §9/§11
+> 状态：记忆与 `/memory` 部分已迁出至 [`agent-mem`](https://github.com/sjet47/agent-mem)；`extensions/pi-note/` 现仅保留 per-session scratchpad 能力。下方为历史 PRD 归档。
 >
 > 本文只定义**行为与验收标准**。pi 插件 API 的用法请查阅 `node_modules/@earendil-works/pi-coding-agent/docs/extensions.md`，本文提到的 API 名称仅作可行性提示。
 

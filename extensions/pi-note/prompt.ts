@@ -1,86 +1,22 @@
-// System-prompt material for pi-note: the rules text from SPEC §7, injected
-// verbatim with only <MEMORY_DIR> substituted, plus the "## Memory index"
-// snapshot section when a memory index exists. Pure string assembly.
+// System-prompt material for pi-note's per-session scratchpad.
 //
-// Byte stability is the whole point (SPEC §3 D2): the snapshot is read once at
-// session_start and held in memory, so for every turn of a session this module
-// produces byte-identical output and pi's prompt-prefix caching is preserved —
-// memories written mid-session never change the injected block. Nothing here
-// may depend on the session id (it changes on /fork).
-//
-// The file format is Claude Code's: the same files are read by Claude Code, so
-// the frontmatter (name / description / metadata.type) and the **Why:** /
-// **How to apply:** body shape are a shared contract, not pi's taste.
-
-/** Literal placeholder inside the rules text, replaced with the absolute memory dir. */
-export const MEMORY_DIR_PLACEHOLDER = "<MEMORY_DIR>";
-
-/** Header of the injected snapshot section. */
-export const MEMORY_INDEX_HEADER = "## Memory index";
+// Byte stability is the whole point: the scratchpad dir stays as the literal
+// `$PI_NOTE_SCRATCHPAD_DIR` variable so the prompt never changes across turns
+// or `/fork` / `/resume`, preserving pi's prompt-prefix caching.
 
 /**
- * Rules text (SPEC §7), verbatim. The text is aimed at the model; the memory
- * dir appears as <MEMORY_DIR> (substituted at assembly time) while the
- * scratchpad dir stays as the literal $PI_NOTE_SCRATCHPAD_DIR variable so the
- * prompt never changes between fork/resume.
+ * Scratchpad rules text aimed at the model. The directory stays as the literal
+ * `$PI_NOTE_SCRATCHPAD_DIR` variable; bash expands it via process.env and
+ * non-shell tools rewrite a leading variable prefix in `tool_call`.
  */
-export const RULES_TEXT = `# Memory
+export const RULES_TEXT = `# Scratchpad
 
-You have a persistent file-based memory for this project at \`<MEMORY_DIR>\`. This directory already exists — write to it directly. Do not run mkdir and do not check whether it exists.
-
-Claude Code reads and writes the same directory in the same format, and so do other pi and dsh sessions on this machine: another agent may have created, edited or deleted a memory since you last looked. Re-read a file before rewriting it, and never rewrite \`MEMORY.md\` from memory — read it, change your line, and write the whole file back.
-
-Memory is what a future session on this project needs so it does not repeat a mistake, redo work, or work out again what has already been found. Each memory is one markdown file holding one topic that can be updated on its own, named after its frontmatter \`name\`: a kebab-case slug, so \`ask-behavior-not-tech.md\`.
-
-Every memory file starts with frontmatter — recall selects on these fields, so do not skip them:
-
-\`\`\`
----
-name: ask-behavior-not-tech
-description: Ask frontend decisions as visible behavior, never as implementation choices
-metadata:
-  type: feedback
----
-\`\`\`
-
-1. \`name\` — the kebab-case slug, identical to the file name without \`.md\`.
-2. \`description\` — one specific line (well under 150 characters) saying what question this file answers. Recall matches on it: a missing or vague description makes the memory unfindable.
-3. \`metadata.type\` — exactly one of:
-   1. \`user\` — who the user is: role, expertise, preferences.
-   2. \`feedback\` — guidance about how to work, both corrections and approaches the user confirmed. Body: the rule or fact first, then \`**Why:**\` (the reason or the incident behind it) and \`**How to apply:**\` (when it kicks in).
-   3. \`project\` — ongoing work, goals, constraints, decisions that neither the code nor git history shows. Same \`**Why:**\` / \`**How to apply:**\` body. Convert relative dates ("last Thursday") to absolute ones.
-   4. \`reference\` — pointers to external resources: URLs, dashboards, tickets.
-4. \`metadata.modified\` — an ISO timestamp, only when you have one; recall falls back to the file's mtime.
-
-Link related memories in the body with \`[[name]]\`; a link to a \`name\` that does not exist yet is fine, it marks something worth writing later. Keep each memory file well under 4 KB including frontmatter — recall reads only the head of a file, so split or summarize a memory that outgrows that rather than letting it grow.
-
-After writing the file, add a one-line pointer in \`<MEMORY_DIR>/MEMORY.md\`: \`- [Title](file.md) — hook\`, where the hook is a short phrase (under ~150 characters) saying when the memory is relevant. One line per memory, never put memory content there, and no frontmatter in the index.
-
-Writing a memory file and updating this index are one atomic step: never create, rename, or delete a memory file without adding, fixing, or removing its \`MEMORY.md\` line in the same turn. A memory file with no index line is invisible to future sessions — the index snapshot is the only recall path.
-
-Write a memory as the conclusion — what is true, what to do or avoid, and why — not as a record of what happened. Memory is not a log: no running records, per-run results, progress notes or timelines. When a topic changes, rewrite its conclusion in place instead of appending entries. Work state that a later session has to pick up (progress, next steps) belongs in the project's own files, such as a handoff or plan document, not in memory; this session's artifacts belong in the scratchpad.
-
-The index is included below as a snapshot taken at session start. When a line looks relevant to the task at hand, read that file before acting on the topic; do not guess at its contents from the hook. Memories you write during this session will not appear in the snapshot; read \`<MEMORY_DIR>/MEMORY.md\` directly when you need the authoritative current list, and after context compaction before acting on past agreements.
-
-Changes to \`<MEMORY_DIR>/MEMORY.md\` made while this session is idle are announced at the start of your next turn, with the file's new content. Writes this session makes itself are not announced. Treat an announced change as a fresh read of the index: it supersedes the snapshot above.
-
-Before saving, check the index for an existing entry that already covers it. Update that file rather than creating a duplicate; delete memories that turn out to be wrong. Don't save what the repo already records (code structure, past fixes, git history, AGENTS.md) or what only matters to the current conversation; if asked to remember one of those, ask what was non-obvious about it and save that instead. Never save secrets or credentials. Memories reflect what was true when written — if one names a file, function, or flag, verify it still exists before recommending it.
-
-# Scratchpad
-
-\`$PI_NOTE_SCRATCHPAD_DIR\` is this session's workspace for the artifacts it produces and reuses but that do not belong in the project — scripts, temporary files, intermediate results, debug output. Put any script longer than a one-liner, or one you may run more than once, in a file there instead of inline (heredoc, \`python -c\`, long command lines): when it needs a tweak, edit the file and run it again rather than rewriting it from scratch. Use it instead of \`/tmp\`, the working directory, or the memory directory. It already exists and is session-specific; it does not carry over to later sessions. Write the path literally as \`$PI_NOTE_SCRATCHPAD_DIR/<file>\` in any tool; it is expanded for you. Only use \`/tmp\` if the user explicitly asks.`;
+\`$PI_NOTE_SCRATCHPAD_DIR\` is this session's workspace for the artifacts it produces and reuses but that do not belong in the project — scripts, temporary files, intermediate results, debug output. Put any script longer than a one-liner, or one you may run more than once, in a file there instead of inline (heredoc, \`python -c\`, long command lines): when it needs a tweak, edit the file and run it again rather than rewriting it from scratch. Use it instead of \`/tmp\` or the working directory. It already exists and is session-specific; it does not carry over to later sessions. Write the path literally as \`$PI_NOTE_SCRATCHPAD_DIR/<file>\` in any tool; it is expanded for you. Only use \`/tmp\` if the user explicitly asks.`;
 
 /**
- * Build the byte-exact block appended to the system prompt for this session
- * (SPEC §6 F2). Always returns the rules text (leading blank line for
- * separation); when the snapshot is non-empty the "## Memory index" section is
- * appended after it, otherwise no index section — no "you have no memories
- * yet" noise. Caller prepends the existing system prompt.
+ * Build the byte-exact block appended to the system prompt for this session.
+ * Always returns the rules text with a leading blank line for separation.
  */
-export function buildPromptAppend(memoryDir: string, snapshot: string): string {
-	const rules = RULES_TEXT.split(MEMORY_DIR_PLACEHOLDER).join(memoryDir);
-	if (snapshot === "") {
-		return "\n\n" + rules;
-	}
-	return "\n\n" + rules + "\n\n" + MEMORY_INDEX_HEADER + "\n\n" + snapshot;
+export function buildPromptAppend(): string {
+	return "\n\n" + RULES_TEXT;
 }
